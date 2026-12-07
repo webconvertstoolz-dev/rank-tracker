@@ -25,9 +25,7 @@ from website_analytics import (
     initialize_database as initialize_website_analytics,
 )
 
-from openai_insights import OpenAIInsightError, generate_insights, generate_map_insights
-from osm_map import OSMMapError, get_map_data
-from serpapi_local_search import search_local_keyword
+from openai_insights import OpenAIInsightError, generate_insights
 from serpapi_search import SerpApiError, search_keyword
 
 
@@ -37,9 +35,6 @@ PUBLIC_DIR = ROOT / "public"
 DATABASE_PATH = Path(
     os.environ.get("DATABASE_PATH", ROOT / "instance" / "localsignal.sqlite3")
 )
-OSM_MAP_PATH = Path(os.environ.get("OSM_MAP_PATH", ROOT / "data" / "map.osm"))
-if not OSM_MAP_PATH.is_absolute():
-    OSM_MAP_PATH = ROOT / OSM_MAP_PATH
 APP_ENV = os.environ.get("APP_ENV", "development").lower()
 
 
@@ -558,98 +553,22 @@ def update_client_radius(client_id):
     return jsonify(client=serialize_client(row))
 
 
-
-
-
-@app.get("/api/clients/<int:client_id>/osm-map")
-@require_admin
-def get_client_osm_map(client_id):
-    with database() as connection:
-        client = connection.execute(
-            "SELECT business_name, category, latitude, longitude, search_radius_m "
-            "FROM clients WHERE id = ?", (client_id,)
-        ).fetchone()
-    if not client:
-        return jsonify(error="Client not found."), 404
-    try:
-        return jsonify(get_map_data(OSM_MAP_PATH, client))
-    except OSMMapError as error:
-        return jsonify(error=str(error)), 503
-
-
-@app.post("/api/clients/<int:client_id>/osm-map-insights")
-@require_admin
-def generate_client_osm_map_insights(client_id):
-    api_key = os.environ.get("OPENAI_API_KEY", "").strip()
-    if not api_key:
-        return jsonify(error="Set OPENAI_API_KEY in the server environment first."), 503
-    days = request.args.get("days", default=30, type=int)
-    if days not in {7, 30, 90}:
-        return jsonify(error="Choose a 7, 30, or 90 day period."), 400
-    with database() as connection:
-        client = connection.execute(
-            "SELECT business_name, category, latitude, longitude, search_radius_m "
-            "FROM clients WHERE id = ?", (client_id,)
-        ).fetchone()
-        if not client:
-            return jsonify(error="Client not found."), 404
-        website = get_client_website_summary(connection, client_id, days)
-    try:
-        map_data = get_map_data(OSM_MAP_PATH, client)
-    except OSMMapError as error:
-        return jsonify(error=str(error)), 503
-    if map_data["coverage"] == "outside":
-        return jsonify(error="The search area is outside the OSM extract; use a larger extract before generating map insights."), 409
-    event_counts = None
-    if website["tracking_available"]:
-        event_counts = {
-            key: website[key]
-            for key in ("page_views", "phone_clicks", "directions_clicks", "outbound_clicks")
-        }
-    context = {
-        "business_category": client["category"],
-        "search_radius_m": map_data["radius_m"],
-        "osm_coverage": map_data["coverage"],
-        "osm_data_timestamp": map_data["data_timestamp"],
-        "osm_named_category_matches": len(map_data["matches"]),
-        "osm_omitted_named_features": map_data["omitted_named_features"],
-        "website_period_days": days,
-        "first_party_website_event_counts": event_counts,
-    }
-    try:
-        insights = generate_map_insights(
-            context, api_key, os.environ.get("OPENAI_MODEL", "gpt-4o-mini").strip()
-        )
-    except OpenAIInsightError as error:
-        return jsonify(error=str(error)), 502
-    return jsonify(
-        generated_at=datetime.now(timezone.utc).isoformat(),
-        source="openstreetmap_aggregate_and_first_party_website_analytics",
-        insights=insights,
-    )
-
-
 @app.post("/api/clients/<int:client_id>/website-insights")
 @require_admin
 def generate_client_website_insights(client_id):
-    api_key = os.environ.get("OPENAI_API_KEY", "").strip()
     serpapi_key = os.environ.get("SERPAPI_API_KEY", "").strip()
-    if not api_key and not serpapi_key:
-        return jsonify(
-            error="Set OPENAI_API_KEY or SERPAPI_API_KEY in the server environment first."
-        ), 503
-
-    days = request.args.get("days", default=30, type=int)
-    if days not in {7, 30, 90}:
+    openai_key = os.environ.get("OPENAI_API_KEY", "").strip()
+    if not serpapi_key and not openai_key:
+        return jsonify(error="Set SERPAPI_API_KEY or OPENAI_API_KEY in the server environment first."), 503
+    days = request.args.get("days", default="30", type=str)
+    if days not in {"7", "30", "90"}:
         return jsonify(error="Choose a 7, 30, or 90 day period."), 400
+    days = int(days)
 
     with database() as connection:
         client = connection.execute(
-            """
-            SELECT business_name, category, city, region, country, keywords, website,
-                   latitude, longitude, local_rank_radius_m, language_code
-            FROM clients WHERE id = ?
-            """,
+            "SELECT business_name, category, website, city, region, country, "
+            "keywords, latitude, longitude, language_code FROM clients WHERE id = ?",
             (client_id,),
         ).fetchone()
         if not client:
@@ -657,120 +576,50 @@ def generate_client_website_insights(client_id):
         website_summary = get_client_website_summary(connection, client_id, days)
 
     keywords = json.loads(client["keywords"])
+    if not keywords:
+        return jsonify(error="Add at least one keyword to generate insights."), 409
     location = ", ".join(
         value for value in (client["city"], client["region"], client["country"]) if value
     )
+
+    def check_keyword(keyword):
+        try:
+            return search_keyword(
+                keyword, client["website"], location, client["language_code"], serpapi_key,
+                latitude=client["latitude"], longitude=client["longitude"],
+                radius_m=1000,
+            )
+        except SerpApiError as error:
+            return {"status": "error", "position": None, "error": str(error)}
+
     if not serpapi_key:
         rankings = [{"status": "not_configured", "position": None} for _ in keywords]
-        local_rankings = [
-            {"status": "not_configured", "position": None, "radius_m": client["local_rank_radius_m"]}
-            for _ in keywords
-        ]
-        ranking_status = "not_configured"
-        local_ranking_status = "not_configured"
+    elif not client["website"]:
+        rankings = [{"status": "website_required", "position": None} for _ in keywords]
+    elif client["latitude"] is None or client["longitude"] is None:
+        rankings = [{"status": "coordinates_required", "position": None} for _ in keywords]
     else:
-        searches = [
-            (search_type, index, keyword)
-            for index, keyword in enumerate(keywords)
-            for search_type in ("organic", "local")
-        ]
-
-        def check_search(search):
-            search_type, index, keyword = search
-            try:
-                if search_type == "organic":
-                    if not client["website"]:
-                        return search_type, index, {
-                            "status": "website_required",
-                            "position": None,
-                            "error": "Add the client's website to check organic positions.",
-                        }
-                    return search_type, index, search_keyword(
-                        keyword,
-                        client["website"],
-                        location,
-                        client["language_code"],
-                        serpapi_key,
-                        latitude=client["latitude"],
-                        longitude=client["longitude"],
-                        radius_m=min(client["local_rank_radius_m"], 1000),
-                    )
-                return search_type, index, search_local_keyword(
-                    keyword,
-                    client["business_name"],
-                    client["website"],
-                    client["latitude"],
-                    client["longitude"],
-                    client["local_rank_radius_m"],
-                    client["language_code"],
-                    serpapi_key,
-                )
-            except SerpApiError as error:
-                return search_type, index, {
-                    "status": "error",
-                    "position": None,
-                    "error": str(error),
-                }
-
-        rankings = [None] * len(keywords)
-        local_rankings = [
-            {"status": "error", "position": None, "radius_m": client["local_rank_radius_m"]}
-            for _ in keywords
-        ]
         with ThreadPoolExecutor(max_workers=10) as executor:
-            for search_type, index, result in executor.map(check_search, searches):
-                if search_type == "organic":
-                    rankings[index] = result
-                else:
-                    result["radius_m"] = client["local_rank_radius_m"]
-                    local_rankings[index] = result
+            rankings = list(executor.map(check_keyword, keywords))
 
-        def status_for(results):
-            successes = sum(
-                item["status"] in {"found", "not_found"} for item in results
-            )
-            if successes == len(results):
-                return "available"
-            if successes:
-                return "partial"
-            return "website_required" if all(
-                item["status"] == "website_required" for item in results
-            ) else "error"
-
-        ranking_status = status_for(rankings)
-        local_ranking_status = status_for(local_rankings)
-
-    providers_available = ranking_status in {"available", "partial"} or (
-        local_ranking_status in {"available", "partial"}
-    )
-    if not api_key and not providers_available:
-        if ranking_status == "website_required" and local_ranking_status not in {
-            "available", "partial"
-        }:
-            return jsonify(error="Add the client's website to check organic positions."), 409
-        errors = [
-            item.get("error")
-            for item in rankings + local_rankings
-            if item.get("error")
-        ]
-        message = " ".join(dict.fromkeys(errors)) or "No keywords are configured."
-        return jsonify(error=message), 502
+    completed = [item for item in rankings if item["status"] in {"found", "not_found"}]
+    if completed:
+        ranking_status = "available" if len(completed) == len(rankings) else "partial"
+    else:
+        ranking_status = rankings[0]["status"]
 
     event_counts = None
     if website_summary["tracking_available"]:
         event_counts = {
-            "page_views": website_summary["page_views"],
-            "phone_clicks": website_summary["phone_clicks"],
-            "directions_clicks": website_summary["directions_clicks"],
-            "outbound_clicks": website_summary["outbound_clicks"],
+            key: website_summary[key]
+            for key in ("page_views", "phone_clicks", "directions_clicks", "outbound_clicks")
         }
     context = {
         "business": {
             "name": client["business_name"],
             "category": client["category"],
             "service_area": [
-                value
-                for value in (client["city"], client["region"], client["country"])
+                value for value in (client["city"], client["region"], client["country"])
                 if value
             ],
             "user_entered_keywords": keywords,
@@ -778,7 +627,7 @@ def generate_client_website_insights(client_id):
         "period_days": days,
         "first_party_website_event_counts": event_counts,
     }
-    if ranking_status in {"available", "partial"}:
+    if completed:
         context["organic_search_positions"] = [
             {
                 "keyword_index": index,
@@ -788,231 +637,71 @@ def generate_client_website_insights(client_id):
             }
             for index, ranking in enumerate(rankings)
         ]
-    if local_ranking_status in {"available", "partial"}:
-        context["local_search_positions"] = [
-            {
-                "keyword_index": index,
-                "status": ranking["status"],
-                "position": ranking["position"],
-                "results_checked": ranking.get("results_checked"),
-                "radius_m": ranking["radius_m"],
-            }
-            for index, ranking in enumerate(local_rankings)
-        ]
-    insights = None
+
+    ai_result = None
     ai_error = None
-    if api_key:
+    if openai_key:
         try:
-            insights = generate_insights(
-                context,
-                api_key,
-                os.environ.get("OPENAI_MODEL", "gpt-4o-mini").strip(),
+            ai_result = generate_insights(
+                context, openai_key, os.environ.get("OPENAI_MODEL", "gpt-4o-mini").strip()
             )
         except OpenAIInsightError as error:
             ai_error = str(error)
-            if not providers_available:
-                errors = [
-                    item.get("error")
-                    for item in rankings + local_rankings
-                    if item.get("error")
-                ]
-                provider_error = " ".join(dict.fromkeys(errors))
-                if not provider_error:
-                    provider_error = "SerpApi positions could not be checked."
-                return jsonify(error=ai_error + " " + provider_error), 502
-    else:
-        ai_error = "Set OPENAI_API_KEY to generate AI suggestions."
 
-    def fallback_keyword_suggestion(ranking, local_ranking):
-        positions = []
+    if not completed and ai_result is None:
+        errors = [item["error"] for item in rankings if item.get("error")]
+        if ranking_status == "website_required":
+            errors.append("Add the client's website to check organic positions.")
+        elif ranking_status == "coordinates_required":
+            errors.append("Add the client's coordinates to check organic positions.")
+        if ai_error:
+            errors.append(ai_error)
+        message = " ".join(dict.fromkeys(errors)) or "No configured provider could generate insights."
+        return jsonify(error=message), 409 if ranking_status in {"website_required", "coordinates_required"} and not ai_error else 502
+
+    found = sum(item["status"] == "found" for item in completed)
+    suggestions = []
+    for keyword, ranking in zip(keywords, rankings):
         if ranking["status"] == "found":
-            positions.append("organic position #" + str(ranking["position"]))
-        if local_ranking["status"] == "found":
-            positions.append(
-                "local position #"
-                + str(local_ranking["position"])
-                + " within "
-                + str(local_ranking["radius_m"] / 1000)
-                + " km"
+            suggestion = (
+                "Your website matched at organic position #"
+                + str(ranking["position"])
+                + ". Review the relevant page for this keyword."
             )
-        if positions:
-            return (
-                "Your business matched at "
-                + " and ".join(positions)
-                + ". Improve the relevant page and keep local listing details accurate."
+        elif ranking["status"] == "not_found":
+            suggestion = (
+                "Your website was not found among the results checked. "
+                "Review whether a useful page targets this search."
             )
-        if (
-            ranking["status"] == "not_found"
-            or local_ranking["status"] == "not_found"
-        ):
-            return (
-                "Review whether a useful, dedicated page and accurate local "
-                "business listing target this search."
-            )
-        return None
-
-    keyword_suggestions = (
-        insights.pop("keyword_suggestions") if insights is not None
-        else [
-            {
-                "keyword": keyword,
-                "suggestion": fallback_keyword_suggestion(ranking, local_ranking),
-            }
-            for keyword, ranking, local_ranking in zip(
-                keywords, rankings, local_rankings
-            )
-        ]
-    )
-    general_suggestions = (
-        insights.pop("general_suggestions") if insights is not None
-        else [
-            "Use a dedicated page with helpful, original information for each important service and location.",
-            "Check that the page title, headings, and business details clearly match the search and service area.",
-        ]
-    )
-    for suggestion, ranking, local_ranking in zip(
-        keyword_suggestions, rankings, local_rankings
-    ):
-        suggestion["ranking"] = ranking
-        suggestion["local_ranking"] = local_ranking
-    website_insights_generator = "openai" if ai_error is None else "application"
-    if event_counts is None:
-        tracking_insight = {
-            "title": "Set up website tracking",
-            "observation": "No website is configured for this client.",
-            "evidence": "Website event data is unavailable.",
-            "recommendation": "Add the client's website and install the first-party tracker.",
-        }
-    elif not any(event_counts.values()):
-        tracking_insight = {
-            "title": "Check website tracking",
-            "observation": "No website events were recorded for this period.",
-            "evidence": "0 recorded page-view, phone-link, directions-link, and outbound-link events.",
-            "recommendation": (
-                "Verify the tracker is installed on the client's site with the correct "
-                "client ID and exact website origin. Visit the site and refresh website activity."
-            ),
-        }
-    else:
-        tracking_insight = None
-
-    if not event_counts or not any(event_counts.values()):
-        website_insights_generator = (
-            "openai_and_application" if ai_error is None else "application"
-        )
-        if event_counts is None:
-            tracking_summary = "Website activity is unavailable because no website is configured."
         else:
-            tracking_summary = (
-                "No website events were recorded in the last "
-                + str(days)
-                + " days. This does not establish how many visitors or interactions occurred."
-            )
-        insights_for_period = insights["insights"] if insights is not None else []
-    else:
-        tracking_summary = None
-        insights_for_period = insights["insights"] if insights is not None else []
+            suggestion = None
+        suggestions.append({"keyword": keyword, "ranking": ranking, "suggestion": suggestion})
 
-    if insights is None:
+    if ai_result is not None:
+        for item, ai_suggestion in zip(suggestions, ai_result["keyword_suggestions"]):
+            item["suggestion"] = ai_suggestion["suggestion"]
+        insights = {"summary": ai_result["summary"], "insights": ai_result["insights"]}
+        general_suggestions = ai_result["general_suggestions"]
+    else:
         insights = {
             "summary": (
-                tracking_summary
-                if tracking_summary
-                else "Search positions were checked. Review the keyword results and recommendations below."
+                "Your website was found for " + str(found) + " of "
+                + str(len(completed)) + " completed organic keyword searches."
             ),
-            "insights": insights_for_period,
+            "insights": [],
         }
-    elif tracking_summary:
-        insights["summary"] = tracking_summary
-        insights["insights"] = insights_for_period
+        general_suggestions = [
+            "Use helpful, original information on pages relevant to each important search.",
+            "Review whether page titles and headings accurately describe each service.",
+        ]
 
-    successful_rankings = [
-        ranking for ranking in rankings
-        if ranking["status"] in {"found", "not_found"}
-    ]
-    if successful_rankings and tracking_summary:
-        found_count = sum(
-            ranking["status"] == "found" for ranking in successful_rankings
-        )
-        insights["insights"].append({
-            "title": "Organic search visibility",
-            "observation": (
-                "Your website appeared on the first page for "
-                + str(found_count)
-                + " of "
-                + str(len(successful_rankings))
-                + " completed keyword searches."
-            ),
-            "evidence": (
-                str(found_count)
-                + " found on the first page; "
-                + str(len(successful_rankings) - found_count)
-                + " not found on the first page."
-            ),
-            "recommendation": (
-                "Review the keyword cards and prioritize useful, dedicated pages "
-                "for searches where your website was not found."
-            ),
-        })
-    successful_local_rankings = [
-        ranking for ranking in local_rankings
-        if ranking["status"] in {"found", "not_found"}
-    ]
-    if successful_local_rankings and tracking_summary:
-        found_local_count = sum(
-            ranking["status"] == "found"
-            for ranking in successful_local_rankings
-        )
-        insights["insights"].append({
-            "title": "Nearby local visibility",
-            "observation": (
-                "The business listing matched within the selected radius for "
-                + str(found_local_count)
-                + " of "
-                + str(len(successful_local_rankings))
-                + " completed local searches."
-            ),
-            "evidence": (
-                str(found_local_count)
-                + " matched; "
-                + str(len(successful_local_rankings) - found_local_count)
-                + " not matched among returned nearby listings."
-            ),
-            "recommendation": (
-                "Review local listing accuracy and prioritize keywords without "
-                "a nearby listing match."
-            ),
-        })
-    if tracking_insight:
-        insights["insights"].append(tracking_insight)
-    if ai_error is not None and not tracking_insight:
-        insights["insights"].append({
-            "title": "AI suggestions unavailable",
-            "observation": "Search results may still be available, but AI suggestions could not be generated.",
-            "evidence": ai_error,
-            "recommendation": "Check the OpenAI API key, account quota, and server logs, then try again.",
-        })
     return jsonify(
         generated_at=datetime.now(timezone.utc).isoformat(),
-        period_days=days,
-        source="first_party_website_analytics_and_user_entered_business_details",
-        generator="openai" if ai_error is None else None,
-        ai_error=ai_error,
-        website_insights_generator=website_insights_generator,
+        source="organic_and_ai_insights",
         ranking_status=ranking_status,
-        ranking_source=(
-            "serpapi_google_organic_and_maps_local"
-            if providers_available else None
-        ),
-        ranking_location=location,
-        ranking_device="mobile",
-        organic_search_radius_m=min(client["local_rank_radius_m"], 1000),
-        local_rank_radius_m=client["local_rank_radius_m"],
-        ranking_coordinates_configured=(
-            client["latitude"] is not None and client["longitude"] is not None
-        ),
-        local_ranking_status=local_ranking_status,
-        keyword_suggestions=keyword_suggestions,
+        generator="openai" if ai_result is not None else "application",
+        ai_error=ai_error,
+        keyword_suggestions=suggestions,
         general_suggestions=general_suggestions,
         insights=insights,
     )

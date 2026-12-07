@@ -19,5 +19,9 @@ services:
         sync: false
       - key: ADMIN_PASSWORD
         sync: false
+      - key: SERPAPI_API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
       - key: DATABASE_PATH
         value: /var/data/localsignal.sqlite3

@@ -2,8 +2,6 @@ import json
 import os
 import tempfile
 import unittest
-from datetime import datetime, timezone
-from pathlib import Path
 from unittest.mock import Mock, patch
 
 
@@ -21,26 +19,8 @@ from app import (  # noqa: E402
     initialize_database,
     resolve_admin_credentials,
 )
-from osm_map import OSMMapError, get_map_data  # noqa: E402
 from serpapi_local_search import search_local_keyword  # noqa: E402
 from serpapi_search import SerpApiError, search_keyword  # noqa: E402
-
-
-def openai_response(insights):
-    response = Mock()
-    response.ok = True
-    response.status_code = 200
-    response.json.return_value = {
-        "output": [
-            {
-                "type": "message",
-                "content": [
-                    {"type": "output_text", "text": json.dumps(insights)}
-                ],
-            }
-        ]
-    }
-    return response
 
 
 class ClientApiTests(unittest.TestCase):
@@ -209,6 +189,8 @@ class ClientApiTests(unittest.TestCase):
             "/api/clients/<int:client_id>/competitors",
             "/api/clients/<int:client_id>/refresh",
             "/api/clients/<int:client_id>/analytics",
+            "/api/clients/<int:client_id>/osm-map",
+            "/api/clients/<int:client_id>/osm-map-insights",
         ):
             self.assertNotIn(route, routes)
 
@@ -295,520 +277,192 @@ class ClientApiTests(unittest.TestCase):
         self.assertEqual(summary.status_code, 200)
         self.assertEqual(summary.get_json()["page_views"], 0)
 
-    def test_openai_insights_receive_only_first_party_aggregate_context(self):
+    def test_serp_insights_work_without_openai_or_website_events(self):
         created, headers = self.create_client()
-        with database() as connection:
-            connection.execute(
-                """
-                INSERT INTO website_event_daily
-                    (client_id, event_date, event_type, page_path, event_count)
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                (
-                    created["id"],
-                    datetime.now(timezone.utc).date().isoformat(),
-                    "page_view",
-                    "/services",
-                    14,
-                ),
-            )
-            connection.execute(
-                """
-                INSERT INTO website_event_daily
-                    (client_id, event_date, event_type, page_path, event_count)
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                (
-                    created["id"],
-                    datetime.now(timezone.utc).date().isoformat(),
-                    "phone_click",
-                    "/contact",
-                    3,
-                ),
-            )
 
-        model_output = {
-            "summary": "The site recorded views and phone-link clicks.",
-            "insights": [
-                {
-                    "title": "Contact engagement",
-                    "observation": "The phone link was clicked three times.",
-                    "evidence": "3 phone-link clicks in 30 days.",
-                    "recommendation": "Review the contact page on mobile.",
-                }
-            ],
-            "keyword_suggestions": [
-                {"keyword_index": 1, "suggestion": "Describe local dental services."},
-                {"keyword_index": 0, "suggestion": "Create a relevant service page."},
-            ],
-            "general_suggestions": ["Check that business details are consistent."],
-        }
-        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-openai-key"}), patch(
-            "openai_insights.requests.post",
-            return_value=openai_response(model_output),
-        ) as post:
-            response = self.client.post(
-                "/api/clients/"
-                + str(created["id"])
-                + "/website-insights?days=30",
-                headers=headers,
-            )
-
-        self.assertEqual(response.status_code, 200, response.get_json())
-        self.assertEqual(
-            response.get_json()["insights"]["summary"], model_output["summary"]
-        )
-        self.assertEqual(
-            response.get_json()["insights"]["insights"],
-            model_output["insights"],
-        )
-        self.assertEqual(response.get_json()["generator"], "openai")
-        self.assertEqual(response.get_json()["ranking_status"], "not_configured")
-        self.assertEqual(
-            [item["keyword"] for item in response.get_json()["keyword_suggestions"]],
-            created["keywords"],
-        )
-        request_payload = post.call_args.kwargs["json"]
-        self.assertFalse(request_payload["store"])
-        model_input = json.loads(
-            request_payload["input"][1]["content"][0]["text"]
-        )
-        self.assertEqual(
-            model_input["first_party_website_event_counts"]["page_views"], 14
-        )
-        self.assertEqual(
-            model_input["first_party_website_event_counts"]["phone_clicks"], 3
-        )
-        self.assertEqual(
-            set(model_input),
-            {"business", "period_days", "first_party_website_event_counts"},
-        )
-        self.assertEqual(
-            set(model_input["business"]),
-            {"name", "category", "service_area", "user_entered_keywords"},
-        )
-        self.assertNotIn("competitors", model_input)
-        self.assertNotIn("contact_email", model_input["business"])
-        self.assertNotIn("top_pages", model_input)
-
-    def test_openai_insights_require_api_key(self):
-        created, headers = self.create_client()
-        with patch.dict(os.environ, {"OPENAI_API_KEY": ""}):
-            missing_key = self.client.post(
-                "/api/clients/" + str(created["id"]) + "/website-insights",
-                headers=headers,
-            )
-        self.assertEqual(missing_key.status_code, 503)
-
-    def test_serp_positions_and_ai_suggestions_are_matched_to_each_keyword(self):
-        created, headers = self.create_client()
-        model_output = {
-            "summary": "Summary",
-            "insights": [
-                {
-                    "title": "Organic ranking opportunity",
-                    "observation": "The website appeared for one of the checked searches.",
-                    "evidence": "Position 3 for dentist near me; no match for the other query.",
-                    "recommendation": "Review the page targeting the second query.",
-                }
-            ],
-            "keyword_suggestions": [
-                {"keyword_index": 1, "suggestion": "Second"},
-                {"keyword_index": 0, "suggestion": "First"},
-            ],
-            "general_suggestions": ["Review content."],
-        }
         def fake_search(keyword, website, location, language, key, **options):
-            self.assertEqual((website, location, language, key),
-                             ("https://northstar.example", "Portland, Oregon, United States", "en", "test-serp"))
-            self.assertEqual(options, {
-                "latitude": 45.52,
-                "longitude": -122.68,
-                "radius_m": 1000,
-            })
-            if keyword == "dentist near me":
-                return {"status": "found", "position": 3, "results_checked": 10, "checked_at": "2026-01-01T00:00:00+00:00"}
-            return {"status": "not_found", "position": None, "results_checked": 10, "checked_at": "2026-01-01T00:00:00+00:00"}
-
-        def fake_local_search(
-            keyword, business_name, website, latitude, longitude, radius, language, key
-        ):
-            self.assertEqual(
-                (business_name, website, latitude, longitude, radius, language, key),
-                (
-                    "Northstar Dental", "https://northstar.example", 45.52, -122.68,
-                    3000, "en", "test-serp",
-                ),
-            )
+            self.assertEqual(website, "https://northstar.example")
+            self.assertEqual(location, "Portland, Oregon, United States")
+            self.assertEqual(options, {"latitude": 45.52, "longitude": -122.68, "radius_m": 1000})
+            found = keyword == "dentist near me"
             return {
-                "status": "found" if keyword == "dentist near me" else "not_found",
-                "position": 2 if keyword == "dentist near me" else None,
-                "results_checked": 8,
-                "radius_m": radius,
+                "status": "found" if found else "not_found",
+                "position": 3 if found else None,
+                "results_checked": 10,
                 "checked_at": "2026-01-01T00:00:00+00:00",
             }
 
-        with patch.dict(os.environ, {"SERPAPI_API_KEY": "test-serp", "OPENAI_API_KEY": "test-openai"}), \
-             patch("app.search_keyword", side_effect=fake_search) as search, \
-             patch("app.search_local_keyword", side_effect=fake_local_search) as local_search, \
-             patch("openai_insights.requests.post", return_value=openai_response(model_output)) as post:
+        with patch.dict(os.environ, {"SERPAPI_API_KEY": "test-serp", "OPENAI_API_KEY": ""}), \
+             patch("app.search_keyword", side_effect=fake_search) as search:
             response = self.client.post(
                 "/api/clients/" + str(created["id"]) + "/website-insights", headers=headers
             )
         self.assertEqual(response.status_code, 200, response.get_json())
         data = response.get_json()
-        self.assertEqual(search.call_count, 2)
-        self.assertEqual(local_search.call_count, 2)
+        self.assertEqual(data["source"], "organic_and_ai_insights")
         self.assertEqual(data["ranking_status"], "available")
-        self.assertEqual(data["local_ranking_status"], "available")
-        self.assertNotEqual(data["insights"]["summary"], model_output["summary"])
-        self.assertIn(
-            "Organic ranking opportunity",
-            [item["title"] for item in data["insights"]["insights"]],
-        )
-        organic_insight = next(
-            item for item in data["insights"]["insights"]
-            if item["title"] == "Organic search visibility"
-        )
-        self.assertIn("1 of 2", organic_insight["observation"])
-        local_insight = next(
-            item for item in data["insights"]["insights"]
-            if item["title"] == "Nearby local visibility"
-        )
-        self.assertIn("1 of 2", local_insight["observation"])
-        self.assertEqual([(item["keyword"], item["ranking"]["status"], item["ranking"]["position"], item["suggestion"])
-                          for item in data["keyword_suggestions"]],
-                         [("dentist near me", "found", 3, "First"),
-                          ("Portland dentist", "not_found", None, "Second")])
+        self.assertEqual(search.call_count, 2)
+        self.assertIn("1 of 2 completed", data["insights"]["summary"])
         self.assertEqual(
-            [item["local_ranking"]["position"] for item in data["keyword_suggestions"]],
-            [2, None],
+            [(item["keyword"], item["ranking"]["status"], item["ranking"]["position"])
+             for item in data["keyword_suggestions"]],
+            [("dentist near me", "found", 3), ("Portland dentist", "not_found", None)],
         )
-        context = json.loads(post.call_args.kwargs["json"]["input"][1]["content"][0]["text"])
-        self.assertEqual(context["organic_search_positions"], [
-            {"keyword_index": 0, "status": "found", "position": 3, "results_checked": 10},
-            {"keyword_index": 1, "status": "not_found", "position": None, "results_checked": 10},
-        ])
-        self.assertEqual(context["local_search_positions"], [
-            {"keyword_index": 0, "status": "found", "position": 2, "results_checked": 8, "radius_m": 3000},
-            {"keyword_index": 1, "status": "not_found", "position": None, "results_checked": 8, "radius_m": 3000},
-        ])
-        self.assertNotIn("northstar.example", json.dumps(context))
+        self.assertNotIn("tracking", json.dumps(data).lower())
+        self.assertNotIn("local_ranking", json.dumps(data))
 
-    def test_serp_partial_failure_and_openai_failure_preserve_positions(self):
+    def test_serp_insights_report_partial_and_total_provider_failures(self):
         created, headers = self.create_client()
 
         def fake_search(keyword, *args, **kwargs):
             if keyword == "dentist near me":
-                return {"status": "found", "position": 2, "results_checked": 8, "checked_at": "2026-01-01T00:00:00+00:00"}
-            raise SerpApiError("SerpApi quota or rate limit reached.")
+                return {"status": "found", "position": 2, "results_checked": 8}
+            raise SerpApiError("SerpApi quota reached.")
 
-        def fake_local_search(keyword, *args):
-            if keyword == "dentist near me":
-                return {
-                    "status": "found", "position": 3, "results_checked": 8,
-                    "radius_m": 3000,
-                }
-            raise SerpApiError("SerpApi local quota or rate limit reached.")
+        with patch.dict(os.environ, {"SERPAPI_API_KEY": "test-serp"}), \
+             patch("app.search_keyword", side_effect=fake_search):
+            partial = self.client.post(
+                "/api/clients/" + str(created["id"]) + "/website-insights", headers=headers
+            )
+        self.assertEqual(partial.status_code, 200)
+        self.assertEqual(partial.get_json()["ranking_status"], "partial")
+        self.assertIn("1 of 1 completed", partial.get_json()["insights"]["summary"])
+        self.assertIn("quota", partial.get_json()["keyword_suggestions"][1]["ranking"]["error"])
 
-        with patch.dict(os.environ, {"SERPAPI_API_KEY": "test-serp", "OPENAI_API_KEY": "test-openai"}), \
-             patch("app.search_keyword", side_effect=fake_search), \
-             patch("app.search_local_keyword", side_effect=fake_local_search), \
-             patch("openai_insights.requests.post", return_value=Mock(ok=False, status_code=429)):
+        with patch.dict(os.environ, {"SERPAPI_API_KEY": "test-serp"}), \
+             patch("app.search_keyword", side_effect=SerpApiError("SerpApi quota reached.")):
+            failed = self.client.post(
+                "/api/clients/" + str(created["id"]) + "/website-insights", headers=headers
+            )
+        self.assertEqual(failed.status_code, 502)
+        self.assertIn("quota", failed.get_json()["error"])
+
+    def test_serp_insights_require_key_and_website(self):
+        created, headers = self.create_client()
+        url = "/api/clients/" + str(created["id"]) + "/website-insights"
+        with patch.dict(os.environ, {"SERPAPI_API_KEY": "", "OPENAI_API_KEY": ""}):
+            missing_key = self.client.post(url, headers=headers)
+        self.assertEqual(missing_key.status_code, 503)
+        self.assertIn("SERPAPI_API_KEY", missing_key.get_json()["error"])
+
+        with database() as connection:
+            connection.execute("UPDATE clients SET website = '' WHERE id = ?", (created["id"],))
+        with patch.dict(os.environ, {"SERPAPI_API_KEY": "test-serp"}), \
+             patch("app.search_keyword") as search:
+            missing_website = self.client.post(url, headers=headers)
+        self.assertEqual(missing_website.status_code, 409)
+        self.assertIn("website", missing_website.get_json()["error"])
+        search.assert_not_called()
+
+        with database() as connection:
+            connection.execute(
+                "UPDATE clients SET website = ?, latitude = NULL WHERE id = ?",
+                ("https://northstar.example", created["id"]),
+            )
+        with patch.dict(os.environ, {"SERPAPI_API_KEY": "test-serp"}), \
+             patch("app.search_keyword") as search:
+            missing_coordinates = self.client.post(url, headers=headers)
+        self.assertEqual(missing_coordinates.status_code, 409)
+        self.assertIn("coordinates", missing_coordinates.get_json()["error"])
+        search.assert_not_called()
+
+    def test_serp_insights_preserve_all_fifty_keywords(self):
+        keywords = ["keyword " + str(index) for index in range(50)]
+        created, headers = self.create_client(payload=dict(self.valid_client(), keywords=keywords))
+        result = {"status": "not_found", "position": None, "results_checked": 0}
+        with patch.dict(os.environ, {"SERPAPI_API_KEY": "test-serp"}), \
+             patch("app.search_keyword", return_value=result) as search:
             response = self.client.post(
                 "/api/clients/" + str(created["id"]) + "/website-insights", headers=headers
             )
-        self.assertEqual(response.status_code, 200, response.get_json())
-        data = response.get_json()
-        self.assertEqual(data["ranking_status"], "partial")
-        self.assertEqual(data["local_ranking_status"], "partial")
-        self.assertIn("quota", data["ai_error"])
-        self.assertEqual(data["keyword_suggestions"][0]["ranking"]["position"], 2)
-        self.assertIn("quota", data["keyword_suggestions"][1]["ranking"]["error"])
-        self.assertIn("position #2", data["keyword_suggestions"][0]["suggestion"])
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [item["keyword"] for item in response.get_json()["keyword_suggestions"]], keywords
+        )
+        self.assertEqual(search.call_count, 50)
 
-    def test_serp_without_openai_and_missing_website_keeps_local_positions(self):
-        created, headers = self.create_client()
-        result = {"status": "not_found", "position": None, "results_checked": 0,
-                  "checked_at": "2026-01-01T00:00:00+00:00"}
-        with patch.dict(os.environ, {"SERPAPI_API_KEY": "test-serp", "OPENAI_API_KEY": ""}), \
-             patch("app.search_keyword", return_value=result) as search, \
-             patch("app.search_local_keyword", return_value={
-                 "status": "not_found", "position": None, "results_checked": 0,
-                 "radius_m": 3000,
-             }) as local_search:
-            response = self.client.post("/api/clients/" + str(created["id"]) + "/website-insights", headers=headers)
-            self.assertEqual(response.status_code, 200)
-            self.assertIn("OPENAI_API_KEY", response.get_json()["ai_error"])
-            self.assertIn(
-                "dedicated page",
-                response.get_json()["keyword_suggestions"][0]["suggestion"],
-            )
-            self.assertTrue(response.get_json()["general_suggestions"])
-            self.assertEqual(search.call_count, 2)
-            self.assertEqual(local_search.call_count, 2)
-            with database() as connection:
-                connection.execute("UPDATE clients SET website = '' WHERE id = ?", (created["id"],))
-            missing = self.client.post("/api/clients/" + str(created["id"]) + "/website-insights", headers=headers)
-        self.assertEqual(missing.status_code, 200)
-        self.assertEqual(missing.get_json()["ranking_status"], "website_required")
-        self.assertEqual(missing.get_json()["local_ranking_status"], "available")
-        self.assertEqual(search.call_count, 2)
-        self.assertEqual(local_search.call_count, 4)
-
-    def test_both_providers_failing_reports_both_errors(self):
-        created, headers = self.create_client()
-        with patch.dict(os.environ, {"SERPAPI_API_KEY": "test-serp", "OPENAI_API_KEY": "test-openai"}), \
-             patch("app.search_keyword", side_effect=SerpApiError("SerpApi quota reached.")), \
-             patch("app.search_local_keyword", side_effect=SerpApiError("SerpApi local quota reached.")), \
-             patch("openai_insights.requests.post", return_value=Mock(ok=False, status_code=429)):
-            response = self.client.post(
-                "/api/clients/" + str(created["id"]) + "/website-insights", headers=headers
-            )
-        self.assertEqual(response.status_code, 502)
-        self.assertIn("OpenAI", response.get_json()["error"])
-        self.assertIn("SerpApi", response.get_json()["error"])
-
-    def test_zero_recorded_events_still_generate_keyword_suggestions(self):
+    def test_openai_insights_use_organic_and_aggregate_data_without_maps(self):
         created, headers = self.create_client()
         model_output = {
-            "summary": "Visitors are not interacting.",
-            "insights": [
-                {
-                    "title": "Service keyword focus",
-                    "observation": "The saved keywords identify the business's service area.",
-                    "evidence": "Two user-entered keywords are configured.",
-                    "recommendation": "Make the service and location clear on the matching page.",
-                }
-            ],
+            "summary": "Review the search visibility.",
+            "insights": [],
             "keyword_suggestions": [
-                {"keyword_index": 0, "suggestion": "Review the service page."},
-                {"keyword_index": 1, "suggestion": "Describe the local service area."},
+                {"keyword_index": 1, "suggestion": "Second suggestion"},
+                {"keyword_index": 0, "suggestion": "First suggestion"},
             ],
-            "general_suggestions": ["Review the site's service information."],
+            "general_suggestions": ["Review useful content."],
         }
-        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-openai-key"}), patch(
-            "openai_insights.requests.post", return_value=openai_response(model_output)
-        ) as post:
-            no_events = self.client.post(
+        openai_response = Mock(ok=True)
+        openai_response.json.return_value = {
+            "output": [{"type": "message", "content": [
+                {"type": "output_text", "text": json.dumps(model_output)}
+            ]}]
+        }
+        ranking = {"status": "found", "position": 3, "results_checked": 10}
+        with patch.dict(os.environ, {"SERPAPI_API_KEY": "test-serp", "OPENAI_API_KEY": "test-openai"}), \
+             patch("app.search_keyword", return_value=ranking) as search, \
+             patch("openai_insights.requests.post", return_value=openai_response) as post:
+            response = self.client.post(
                 "/api/clients/" + str(created["id"]) + "/website-insights?days=7",
                 headers=headers,
             )
-        self.assertEqual(no_events.status_code, 200, no_events.get_json())
-        response = no_events.get_json()
-        self.assertEqual(response["generator"], "openai")
-        self.assertEqual(response["website_insights_generator"], "openai_and_application")
-        self.assertIn("7 days", response["insights"]["summary"])
-        self.assertIn("does not establish", response["insights"]["summary"])
-        tracking_insight = next(
-            item for item in response["insights"]["insights"]
-            if item["title"] == "Check website tracking"
-        )
-        self.assertIn("tracker", tracking_insight["recommendation"])
-        self.assertIn(
-            "Service keyword focus",
-            [item["title"] for item in response["insights"]["insights"]],
-        )
-        self.assertEqual(len(response["keyword_suggestions"]), len(created["keywords"]))
-        self.assertEqual(response["general_suggestions"], model_output["general_suggestions"])
-        self.assertNotIn("Visitors are not interacting", json.dumps(response))
-        post.assert_called_once()
-
-    def test_keyword_insights_work_without_a_website(self):
-        created, headers = self.create_client(payload=dict(self.valid_client(), website=""))
-        model_output = {
-            "summary": "Not used without website data.",
-            "insights": [],
-            "keyword_suggestions": [
-                {"keyword_index": 0, "suggestion": "Describe the service."},
-                {"keyword_index": 1, "suggestion": "Describe the local area."},
-            ],
-            "general_suggestions": ["Review the business description."],
-        }
-        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-openai-key"}), patch(
-            "openai_insights.requests.post", return_value=openai_response(model_output)
-        ) as post:
-            response = self.client.post(
-                "/api/clients/" + str(created["id"]) + "/website-insights",
-                headers=headers,
-            )
         self.assertEqual(response.status_code, 200, response.get_json())
-        self.assertIn(
-            "no website is configured",
-            response.get_json()["insights"]["summary"].lower(),
-        )
-        self.assertNotEqual(
-            response.get_json()["insights"]["summary"],
-            model_output["summary"],
-        )
-        self.assertIn(
-            "Set up website tracking",
-            [item["title"] for item in response.get_json()["insights"]["insights"]],
-        )
-        context = json.loads(post.call_args.kwargs["json"]["input"][1]["content"][0]["text"])
-        self.assertIsNone(context["first_party_website_event_counts"])
+        data = response.get_json()
+        self.assertEqual(data["generator"], "openai")
+        self.assertEqual(data["insights"]["summary"], model_output["summary"])
+        self.assertEqual([item["suggestion"] for item in data["keyword_suggestions"]],
+                         ["First suggestion", "Second suggestion"])
+        self.assertEqual(search.call_count, 2)
+        request = post.call_args.kwargs["json"]
+        context = json.loads(request["input"][1]["content"][0]["text"])
+        self.assertEqual(context["period_days"], 7)
+        self.assertEqual(context["first_party_website_event_counts"]["page_views"], 0)
+        self.assertEqual(len(context["organic_search_positions"]), 2)
+        self.assertNotIn("local_search_positions", context)
+        self.assertNotIn("contact_email", json.dumps(context))
+        self.assertNotIn("northstar.example", json.dumps(context))
 
-    def test_keyword_insights_reject_missing_or_duplicate_keywords(self):
+    def test_openai_only_and_openai_failure_keep_other_provider_working(self):
         created, headers = self.create_client()
-        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-openai-key"}):
-            for suggestions in (
-                [{"keyword_index": 0, "suggestion": "One"}],
-                [{"keyword_index": 0, "suggestion": "One"},
-                 {"keyword_index": 0, "suggestion": "Duplicate"}],
-            ):
-                output = {
-                    "summary": "Summary", "insights": [],
-                    "keyword_suggestions": suggestions, "general_suggestions": ["Review content."],
-                }
-                with self.subTest(suggestions=suggestions), patch(
-                    "openai_insights.requests.post", return_value=openai_response(output)
-                ):
-                    response = self.client.post(
-                        "/api/clients/" + str(created["id"]) + "/website-insights",
-                        headers=headers,
-                    )
-                self.assertEqual(response.status_code, 502)
-                self.assertIn("keyword", response.get_json()["error"].lower())
-
-    def test_keyword_insights_include_all_fifty_keywords(self):
-        keywords = ["keyword " + str(index) for index in range(50)]
-        created, headers = self.create_client(payload=dict(self.valid_client(), keywords=keywords))
-        output = {
-            "summary": "Summary",
-            "insights": [],
+        url = "/api/clients/" + str(created["id"]) + "/website-insights"
+        ai_result = {
+            "summary": "AI summary", "insights": [],
             "keyword_suggestions": [
-                {"keyword_index": index, "suggestion": "Review this topic."}
-                for index in reversed(range(50))
+                {"keyword": "dentist near me", "suggestion": "First"},
+                {"keyword": "Portland dentist", "suggestion": "Second"},
             ],
-            "general_suggestions": ["Review site content."],
+            "general_suggestions": ["Review content."],
         }
-        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch(
-            "openai_insights.requests.post", return_value=openai_response(output)
-        ):
-            response = self.client.post(
-                "/api/clients/" + str(created["id"]) + "/website-insights",
-                headers=headers,
-            )
-        self.assertEqual(response.status_code, 200, response.get_json())
-        self.assertEqual(
-            [item["keyword"] for item in response.get_json()["keyword_suggestions"]],
-            keywords,
-        )
+        with patch.dict(os.environ, {"SERPAPI_API_KEY": "", "OPENAI_API_KEY": "test-openai"}), \
+             patch("app.generate_insights", return_value=ai_result), \
+             patch("app.search_keyword") as search:
+            response = self.client.post(url, headers=headers)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["generator"], "openai")
+        self.assertEqual(response.get_json()["ranking_status"], "not_configured")
+        search.assert_not_called()
 
-    def test_keyword_insights_surface_openai_quota_errors(self):
+        with patch.dict(os.environ, {"SERPAPI_API_KEY": "test-serp", "OPENAI_API_KEY": "test-openai"}), \
+             patch("app.search_keyword", return_value={"status": "found", "position": 2, "results_checked": 8}), \
+             patch("openai_insights.requests.post", return_value=Mock(ok=False, status_code=429)):
+            response = self.client.post(url, headers=headers)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["generator"], "application")
+        self.assertIn("quota", response.get_json()["ai_error"].lower())
+        self.assertEqual(response.get_json()["keyword_suggestions"][0]["ranking"]["position"], 2)
+
+    def test_both_providers_failing_reports_errors_and_invalid_period_is_rejected(self):
         created, headers = self.create_client()
-        failed_response = Mock(ok=False, status_code=429)
-        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch(
-            "openai_insights.requests.post", return_value=failed_response
-        ):
-            response = self.client.post(
-                "/api/clients/" + str(created["id"]) + "/website-insights",
-                headers=headers,
-            )
+        url = "/api/clients/" + str(created["id"]) + "/website-insights"
+        with patch.dict(os.environ, {"SERPAPI_API_KEY": "test-serp", "OPENAI_API_KEY": "test-openai"}), \
+             patch("app.search_keyword", side_effect=SerpApiError("SerpApi unavailable")), \
+             patch("openai_insights.requests.post", return_value=Mock(ok=False, status_code=429)):
+            invalid = self.client.post(url + "?days=invalid", headers=headers)
+            response = self.client.post(url, headers=headers)
+        self.assertEqual(invalid.status_code, 400)
         self.assertEqual(response.status_code, 502)
-        self.assertIn("quota", response.get_json()["error"])
-
-    def test_insights_reject_invalid_nested_model_output(self):
-        created, headers = self.create_client()
-        with database() as connection:
-            connection.execute(
-                "INSERT INTO website_event_daily VALUES (?, ?, ?, ?, ?)",
-                (created["id"], datetime.now(timezone.utc).date().isoformat(),
-                 "page_view", "/", 1),
-            )
-        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-openai-key"}), patch(
-            "openai_insights.requests.post",
-            return_value=openai_response({"summary": "Summary", "insights": [{}]}),
-        ):
-            response = self.client.post(
-                "/api/clients/" + str(created["id"]) + "/website-insights",
-                headers=headers,
-            )
-        self.assertEqual(response.status_code, 502)
-        self.assertIn("invalid insight structure", response.get_json()["error"])
-
-    def test_osm_map_filters_category_radius_and_reports_coverage(self):
-        created, headers = self.create_client()
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "map.osm"
-            path.write_text(
-                """<osm version="0.6"><bounds minlat="45.51" minlon="-122.69" maxlat="45.53" maxlon="-122.67"/>
-                <node id="1" lat="45.521" lon="-122.68"><tag k="name" v="Nearby Dental"/><tag k="amenity" v="dentist"/></node>
-                <node id="2" lat="45.52" lon="-122.68"><tag k="name" v="Northstar Dental"/><tag k="amenity" v="dentist"/></node>
-                <node id="3" lat="45.521" lon="-122.68"><tag k="name" v="Cafe"/><tag k="amenity" v="cafe"/></node>
-                <node id="4" lat="45.5299" lon="-122.68"><tag k="name" v="Far Dental"/><tag k="amenity" v="dentist"/></node>
-                <node id="5" lat="45.522" lon="-122.681"/>
-                <node id="6" lat="45.522" lon="-122.679"/>
-                <way id="7"><nd ref="5"/><nd ref="6"/><tag k="name" v="Way Dental"/><tag k="amenity" v="dentist"/></way>
-                <way id="8"><nd ref="1"/><nd ref="5"/><tag k="highway" v="residential"/></way>
-                <way id="9"><nd ref="missing"/><tag k="name" v="Missing"/><tag k="amenity" v="dentist"/></way>
-                <relation id="10"><tag k="name" v="Relation"/><tag k="amenity" v="dentist"/></relation></osm>""",
-                encoding="utf-8",
-            )
-            with patch("app.OSM_MAP_PATH", path):
-                result = self.client.get(
-                    "/api/clients/" + str(created["id"]) + "/osm-map",
-                    headers=headers,
-                )
-            self.assertEqual(result.status_code, 200, result.get_json())
-            payload = result.get_json()
-            self.assertEqual(payload["coverage"], "partial")
-            self.assertEqual(
-                [item["name"] for item in payload["matches"]],
-                ["Nearby Dental", "Way Dental"],
-            )
-            self.assertEqual(len(payload["roads"]), 1)
-            self.assertEqual(payload["omitted_named_features"], 2)
-            self.assertLess(payload["matches"][0]["distance_m"], 150)
-            alias = get_map_data(path, dict(created, category="dental clinic"))
-            self.assertEqual(len(alias["matches"]), 2)
-            outside = get_map_data(path, dict(created, latitude=0, longitude=0))
-            self.assertEqual(outside["coverage"], "outside")
-            self.assertEqual(outside["matches"], [])
-        with self.assertRaises(OSMMapError):
-            get_map_data(path, created)
-
-    def test_osm_map_insights_send_only_aggregate_data(self):
-        created, headers = self.create_client()
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "map.osm"
-            path.write_text(
-                """<osm version="0.6"><meta osm_base="2026-01-01T00:00:00Z"/>
-                <bounds minlat="45.4" minlon="-122.8" maxlat="45.6" maxlon="-122.5"/>
-                <node id="1" lat="45.521" lon="-122.68"><tag k="name" v="Private Name"/><tag k="amenity" v="dentist"/></node></osm>""",
-                encoding="utf-8",
-            )
-            output = {"summary": "One mapped match.", "insights": []}
-            with patch("app.OSM_MAP_PATH", path), patch.dict(
-                os.environ, {"OPENAI_API_KEY": "test-key"}
-            ), patch("openai_insights.requests.post", return_value=openai_response(output)) as post:
-                response = self.client.post(
-                    "/api/clients/" + str(created["id"]) + "/osm-map-insights",
-                    headers=headers,
-                )
-                self.assertEqual(response.status_code, 200, response.get_json())
-                body = post.call_args.kwargs["json"]
-                context = json.loads(body["input"][1]["content"][0]["text"])
-                self.assertEqual(context["osm_named_category_matches"], 1)
-                self.assertEqual(context["osm_coverage"], "complete")
-                self.assertEqual(context["osm_data_timestamp"], "2026-01-01T00:00:00Z")
-                self.assertEqual(context["first_party_website_event_counts"]["page_views"], 0)
-                self.assertNotIn("Private Name", json.dumps(context))
-                self.assertNotIn("45.521", json.dumps(context))
-                self.assertNotIn("Northstar", json.dumps(context))
-                self.assertNotIn("google", json.dumps(context).lower())
-
-                with patch("app.get_map_data", return_value={"coverage": "outside"}):
-                    outside = self.client.post(
-                        "/api/clients/" + str(created["id"]) + "/osm-map-insights",
-                        headers=headers,
-                    )
-                self.assertEqual(outside.status_code, 409)
-                self.assertEqual(post.call_count, 1)
-
-    def test_osm_endpoints_require_login(self):
-        self.assertEqual(self.client.get("/api/clients/1/osm-map").status_code, 401)
-        self.assertEqual(self.client.post("/api/clients/1/osm-map-insights").status_code, 401)
+        self.assertIn("SerpApi unavailable", response.get_json()["error"])
+        self.assertIn("OpenAI", response.get_json()["error"])
 
 
 class SerpApiTests(unittest.TestCase):

@@ -34,8 +34,6 @@
       <nav class="nav">
         <button class="active" data-page="Overview"><span class="nav-icon">◫</span><span class="nav-label">Overview</span></button>
         <button data-page="Rank tracking"><span class="nav-icon">⌁</span><span class="nav-label">Keyword results</span></button>
-        <button data-page="Local visibility"><span class="nav-icon">◎</span><span class="nav-label">Local visibility</span></button>
-        <button data-page="Competitors"><span class="nav-icon">♧</span><span class="nav-label">Competitors</span></button>
         <button data-page="Reports"><span class="nav-icon">▤</span><span class="nav-label">Reports</span></button>
       </nav>
       <section class="client-list-section" aria-label="Client businesses">
@@ -61,19 +59,18 @@
       </header>
       <div class="page">
         <section class="page-heading">
-          <div><div class="eyebrow">Client dashboard</div><h1>Local performance</h1><p class="subtitle">Check Google organic and nearby local positions around each business’s saved coordinates. Results are live snapshots and can vary by location and time.</p></div>
+          <div><div class="eyebrow">Client dashboard</div><h1>Search performance</h1><p class="subtitle">Check Google organic positions with SerpApi. Results are live snapshots and can vary by location and time.</p></div>
           <div class="heading-actions">
             <button class="outline-button" id="addClientButton" type="button">＋ <span>Add client</span></button>
             <button class="primary-button" id="quickReport">↧ <span>Export report</span></button>
           </div>
         </section>
-        <!-- Active client and competitor search radius -->
+        <!-- Active client -->
         <section class="client-banner" aria-label="Selected business">
           <span class="client-logo" id="clientLogo" aria-hidden="true">—</span>
           <div class="client-name"><select id="clientSelect" aria-label="Select client or business"><option value="">Loading clients…</option></select><span id="clientAddress">Sign in to view your clients.</span></div>
           <button class="outline-button" id="clientDetailsButton" type="button" disabled>Client details</button>
           <span class="status" id="trackingStatus">Demo data</span>
-          <div class="location-control"><label for="radius">OSM map radius</label><select id="radius" aria-label="OpenStreetMap competitor radius" disabled><option value="50">50 meters</option><option value="250">250 meters</option><option value="500">500 meters</option><option value="1000">1 kilometer</option><option value="2000">2 kilometers</option><option value="3000">3 kilometers</option><option value="5000">5 kilometers</option></select></div>
         </section>
         <div class="provider-settings-entry">
           <span>SerpApi and OpenAI credentials are configured only in the server environment.</span>
@@ -82,13 +79,11 @@
         <!-- Business performance summary -->
         <section class="grid rank-summary" aria-label="Key metrics">
           <article class="card metric"><div class="metric-head">Organic matches found<span class="metric-icon">⌁</span></div><div class="metric-value" id="firstPageOrganicCount">—</div><div class="metric-foot" id="firstPageOrganicFoot">Generate insights to check positions</div></article>
-          <article class="card metric"><div class="metric-head">Nearby local matches<span class="metric-icon">◎</span></div><div class="metric-value" id="localRankingCount">—</div><div class="metric-foot" id="localRankingFoot">Generate insights to check local positions</div></article>
           <article class="card metric"><div class="metric-head">Tracked keywords<span class="metric-icon">#</span></div><div class="metric-value" id="trackedKeywordCount">—</div><div class="metric-foot">Configured for this business</div></article>
-          <article class="card metric"><div class="metric-head">OSM map radius<span class="metric-icon">◎</span></div><div class="metric-value" id="summaryRadius">—</div><div class="metric-foot">Local competitor map area</div></article>
         </section>
-        <section class="card website-analytics-card" aria-labelledby="websiteAnalyticsTitle">
+        <section class="card website-analytics-card" aria-labelledby="websiteActivityTitle">
           <div class="card-heading">
-            <div><h2 id="websiteAnalyticsTitle">First-party website activity</h2><p>Events collected by the LocalSignal website tracker on the client's site.</p></div>
+            <div><h2 id="websiteActivityTitle">First-party website activity</h2><p>Optional website tracker events; insights can be generated without tracking.</p></div>
             <div class="website-analytics-actions">
               <label for="websiteAnalyticsPeriod">Period</label>
               <select id="websiteAnalyticsPeriod" aria-label="Website analytics period">
@@ -97,7 +92,7 @@
               <button class="outline-button" id="refreshWebsiteAnalyticsButton" type="button" disabled>Refresh</button>
             </div>
           </div>
-          <p class="website-analytics-status" id="websiteAnalyticsStatus" role="status">Select a client to view website activity.</p>
+          <p class="website-analytics-status" id="websiteActivityStatus" role="status">Select a client to view website activity.</p>
           <div class="website-analytics-stats">
             <div><span>Page views</span><strong id="websitePageViews">—</strong></div>
             <div><span>Phone-link clicks</span><strong id="websitePhoneClicks">—</strong></div>
@@ -105,50 +100,31 @@
             <div><span>Outbound-link clicks</span><strong id="websiteOutboundClicks">—</strong></div>
           </div>
           <div class="website-tracker-setup">
-            <div>
-              <h3>Install website tracking</h3>
+            <div><details>
+              <summary>Optional: install website tracking</summary>
               <p id="websiteTrackerInstructions">Select a client with a website to see its tracking snippet.</p>
               <p id="websiteTrackerWarning" hidden></p>
               <pre id="websiteTrackerSnippet" hidden></pre>
-            </div>
+            </details></div>
           </div>
-          <div class="website-tracker-setup">
+        </section>
+        <!-- Organic insights -->
+        <section class="card website-analytics-card" aria-labelledby="websiteAnalyticsTitle">
+          <div class="card-heading">
             <div>
-              <h3>Organic and nearby local keyword positions</h3>
-              <p>Each Generate insights click checks Google organic results near the business coordinates and Google Maps local listings within the selected radius. The local search filters returned listings by distance; Google may not return every nearby listing. Each keyword can use up to two SerpApi searches. OpenAI receives business context, aggregate website event counts, and position/status facts only—not search snippets, listing details, contacts, or visitor identifiers.</p>
-              <div class="website-insights" id="websiteInsights" aria-live="polite"></div>
+              <h2 id="websiteAnalyticsTitle">Organic search insights</h2>
+              <p>SerpApi checks organic positions; OpenAI provides suggestions based on business details, available positions, and aggregate website events. Tracking is optional.</p>
             </div>
             <button class="primary-button" id="generateWebsiteInsightsButton" type="button" disabled>Generate insights</button>
           </div>
-        </section>
-        <section class="card osm-map-card" aria-labelledby="osmMapTitle">
-          <div class="card-heading">
-            <div>
-              <h2 id="osmMapTitle">OpenStreetMap competitor density</h2>
-              <p>Potential competitors matched by category in the local OpenStreetMap extract.</p>
-            </div>
-            <button class="outline-button" id="refreshOsmMapButton" type="button" disabled>Refresh map</button>
-          </div>
-          <p class="osm-map-status" id="osmMapStatus" role="status">Select a client to view the map.</p>
-          <svg id="osmMap" class="osm-map" viewBox="0 0 900 400" role="img" aria-label="Client location and density of matching OpenStreetMap places" hidden></svg>
-          <div class="osm-map-legend"><span><i class="osm-client-dot"></i>Client</span><span><i class="osm-place-dot"></i>Potential competitor</span><span><i class="osm-heat-dot"></i>Relative density (100 m influence radius)</span><span>Dashed outline: extract bounds</span></div>
-          <p class="osm-map-note">Map features and data &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>. Heat indicates mapped-place density, not traffic, demand, or search ranking. Matching is based on OSM category tags; locations for mapped areas are approximate.</p>
-          <ul id="osmMapPlaces" class="osm-map-places"></ul>
-          <div class="website-tracker-setup">
-            <div>
-              <h3>AI map insights</h3>
-              <p>OpenAI receives the category, search radius, OSM coverage, match and omitted-feature counts, extract timestamp, and first-party website event totals. Individual locations are excluded.</p>
-              <p id="osmInsightsStatus" role="status"></p>
-              <div class="website-insights" id="osmInsights" aria-live="polite"></div>
-            </div>
-            <button class="primary-button" id="generateOsmInsightsButton" type="button" disabled>Generate map insights</button>
-          </div>
+          <p class="website-analytics-status" id="websiteAnalyticsStatus" role="status">Select a client to check organic positions.</p>
+          <div class="website-insights" id="websiteInsights" aria-live="polite"></div>
         </section>
         <!-- Report options -->
         <section class="bottom-grid">
           <article class="card report-card">
             <span class="report-icon">▤</span><h2>Client-ready reports</h2>
-            <p>Export client details and tracked keywords. Organic and nearby local positions are checked on demand and are not included in exports or stored as history.</p>
+            <p>Export client details and tracked keywords. Organic positions are checked on demand and are not included in exports or stored as history.</p>
             <div class="report-controls"><select aria-label="Report frequency" id="reportFrequency"><option value="weekly">Weekly report</option><option value="monthly" selected>Monthly report</option><option value="off">On demand only</option></select><select aria-label="Report format" id="reportFormat"><option value="pdf">PDF report</option><option value="csv">CSV data</option></select></div>
             <button class="primary-button" id="generateReport">✦ <span>Generate report</span></button>
             <div class="report-foot">Client setup export · no stored search results</div>
@@ -169,7 +145,6 @@
         </label>
         <label class="form-field" for="businessCategory">Business category <span>*</span>
           <input id="businessCategory" name="category" maxlength="100" placeholder="e.g. Cafe, dentist, plumber" required>
-          <small>Used to match potential competitors in the local OpenStreetMap extract.</small>
         </label>
         <label class="form-field" for="contactName">Client contact name
           <input id="contactName" name="contact_name" maxlength="120" autocomplete="name">
@@ -207,21 +182,10 @@
         </label>
         <label class="form-field full-width" for="trackingKeywords">Keywords to check <span>*</span>
           <textarea id="trackingKeywords" name="keywords" rows="3" placeholder="Add one keyword per line, or separate them with commas." required></textarea>
-        <small>Up to 50 search terms. Organic and nearby local checks run only when you generate insights and may use SerpApi credits.</small>
+        <small>Up to 50 search terms. Organic checks run only when you generate insights and may use SerpApi credits.</small>
         </label>
-        <label class="form-field" for="localRankRadius">Google Maps local ranking radius <span>*</span>
-          <select id="localRankRadius" name="local_rank_radius_m" required>
-            <option value="1000">1 kilometer</option><option value="2000">2 kilometers</option><option value="3000" selected>3 kilometers</option><option value="5000">5 kilometers</option>
-          </select>
-          <small>Local listings are ranked around the business coordinates and filtered to this distance.</small>
-        </label>
-        <label class="form-field" for="clientRadius">OpenStreetMap competitor radius <span>*</span>
-          <select id="clientRadius" name="search_radius_m" required>
-            <option value="50">50 meters</option><option value="250">250 meters</option><option value="500">500 meters</option>
-            <option value="1000">1 kilometer</option><option value="2000">2 kilometers</option><option value="3000" selected>3 kilometers</option><option value="5000">5 kilometers</option>
-          </select>
-          <small>Sets the radius used only for the local OpenStreetMap competitor map.</small>
-        </label>
+        <input type="hidden" name="search_radius_m" value="3000">
+        <input type="hidden" name="local_rank_radius_m" value="3000">
         <label class="form-field" for="clientReportFrequency">Progress report schedule <span>*</span>
           <select id="clientReportFrequency" name="report_frequency" required>
             <option value="weekly">Weekly</option><option value="monthly" selected>Monthly</option><option value="off">Do not schedule</option>
@@ -243,7 +207,7 @@
     </header>
     <dl class="client-details-grid">
       <div><dt>Business</dt><dd id="detailsBusinessName"></dd></div>
-      <div><dt>Client ID for website tracker</dt><dd id="detailsClientId"></dd></div>
+      <div><dt>Client ID</dt><dd id="detailsClientId"></dd></div>
       <div><dt>Category</dt><dd id="detailsCategory"></dd></div>
       <div><dt>Contact</dt><dd id="detailsContact"></dd></div>
       <div><dt>Email</dt><dd id="detailsEmail"></dd></div>
@@ -253,8 +217,6 @@
       <div><dt>Latitude</dt><dd id="detailsLatitude"></dd></div>
       <div><dt>Longitude</dt><dd id="detailsLongitude"></dd></div>
       <div class="full-width"><dt>Tracked keywords</dt><dd id="detailsKeywords"></dd></div>
-      <div><dt>OSM map radius</dt><dd id="detailsRadius"></dd></div>
-      <div><dt>Google Maps local ranking radius</dt><dd id="detailsLocalRankRadius"></dd></div>
       <div><dt>Report preference</dt><dd id="detailsReportFrequency"></dd></div>
     </dl>
     <footer class="dialog-actions">
@@ -270,12 +232,11 @@
     <p class="provider-form-status" id="openAISettingsStatus" role="status"></p>
     <p class="provider-form-status" id="serpApiSettingsStatus" role="status"></p>
     <div class="provider-settings-note">
-      <p>Set <code>SERPAPI_API_KEY</code> server-side for Google organic and nearby local positions. Each keyword can use up to two searches.</p>
-      <p>Set <code>OPENAI_API_KEY</code> server-side for AI suggestions. OpenAI receives first-party aggregate event counts, team-entered business context, and search position/status facts only.</p>
+      <p>Set <code>SERPAPI_API_KEY</code> server-side for Google organic positions. Each keyword uses one search.</p>
+      <p>Set <code>OPENAI_API_KEY</code> server-side for AI suggestions. OpenAI receives business context, organic position/status facts, and aggregate website event counts only.</p>
     </div>
   </dialog>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <script src="js/osm-map.js" defer></script>
   <script src="js/app.js" defer></script>
 </body>
 </html>
