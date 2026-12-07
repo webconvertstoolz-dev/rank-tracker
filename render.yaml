@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: localsignal
+    runtime: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn --timeout 300 app:app
+    disk:
+      name: localsignal-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: SECRET_KEY
+        generateValue: true
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: ADMIN_USERNAME
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: DATABASE_PATH
+        value: /var/data/localsignal.sqlite3

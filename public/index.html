@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f7fb">
+  <title>LocalSignal — Local Search</title>
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <section class="auth-gate" id="loginGate" aria-labelledby="loginTitle">
+    <form class="auth-card" id="loginForm">
+      <span class="brand-mark" aria-hidden="true">↗</span>
+      <p class="eyebrow">LocalSignal workspace</p>
+      <h1 id="loginTitle">Sign in to your agency</h1>
+      <p class="subtitle">Client details are only available to your authorized team.</p>
+      <label class="form-field" for="loginUsername">Username
+        <input id="loginUsername" name="username" autocomplete="username" required>
+      </label>
+      <label class="form-field" for="loginPassword">Password
+        <input id="loginPassword" name="password" type="password" autocomplete="current-password" required>
+      </label>
+      <p class="form-message" id="loginMessage" role="alert"></p>
+      <button class="primary-button" type="submit" id="loginButton">Sign in</button>
+    </form>
+  </section>
+
+  <div class="app" id="appShell" hidden>
+    <!-- Workspace navigation -->
+    <aside class="sidebar" aria-label="Main navigation">
+      <div class="brand"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M4 17.5 9.2 12l3.7 3.2L20 7" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M14.8 7H20v5.2" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span>localsignal</span></div>
+      <div class="workspace-label">Workspace</div>
+      <div class="workspace"><span class="workspace-icon">A</span><div class="workspace-copy"><strong>Atlas Local Agency</strong><span>Business workspace</span></div><span aria-hidden="true">⌄</span></div>
+      <nav class="nav">
+        <button class="active" data-page="Overview"><span class="nav-icon">◫</span><span class="nav-label">Overview</span></button>
+        <button data-page="Rank tracking"><span class="nav-icon">⌁</span><span class="nav-label">Keyword results</span></button>
+        <button data-page="Local visibility"><span class="nav-icon">◎</span><span class="nav-label">Local visibility</span></button>
+        <button data-page="Competitors"><span class="nav-icon">♧</span><span class="nav-label">Competitors</span></button>
+        <button data-page="Reports"><span class="nav-icon">▤</span><span class="nav-label">Reports</span></button>
+      </nav>
+      <section class="client-list-section" aria-label="Client businesses">
+        <div class="client-list-heading"><span>Clients</span><button id="sidebarAddClientButton" type="button" aria-label="Add client">＋</button></div>
+        <div class="sidebar-client-list" id="sidebarClientList"></div>
+        <p class="client-list-empty" id="sidebarClientEmpty">No clients added yet.</p>
+      </section>
+      <div class="sidebar-bottom">
+        <div class="help-card"><strong>Need a hand?</strong><span>Our team is here to help you get more from local search.</span><a href="#" data-toast="Support resources are coming soon.">Visit help center →</a></div>
+        <div class="profile"><span class="avatar">JD</span><div class="profile-copy"><strong>Webconverts</strong><span>Agency admin</span></div><span aria-hidden="true">···</span></div>
+      </div>
+    </aside>
+    <main>
+      <!-- Page title and global actions -->
+      <header class="topbar">
+        <div class="crumb">Workspace <span aria-hidden="true"> / </span> <strong>Overview</strong></div>
+        <div class="top-actions">
+          <button aria-label="Help" data-toast="Help and support"><span>?</span></button>
+          <button aria-label="Notifications" data-toast="You're all caught up."><span>♧</span><i class="notice-dot"></i></button>
+          <button class="sign-out-button" id="logoutButton" type="button">Sign out</button>
+          <span class="avatar" aria-label="Jordan Davis">JD</span>
+        </div>
+      </header>
+      <div class="page">
+        <section class="page-heading">
+          <div><div class="eyebrow">Client dashboard</div><h1>Local performance</h1><p class="subtitle">Check Google organic and nearby local positions around each business’s saved coordinates. Results are live snapshots and can vary by location and time.</p></div>
+          <div class="heading-actions">
+            <button class="outline-button" id="addClientButton" type="button">＋ <span>Add client</span></button>
+            <button class="primary-button" id="quickReport">↧ <span>Export report</span></button>
+          </div>
+        </section>
+        <!-- Active client and competitor search radius -->
+        <section class="client-banner" aria-label="Selected business">
+          <span class="client-logo" id="clientLogo" aria-hidden="true">—</span>
+          <div class="client-name"><select id="clientSelect" aria-label="Select client or business"><option value="">Loading clients…</option></select><span id="clientAddress">Sign in to view your clients.</span></div>
+          <button class="outline-button" id="clientDetailsButton" type="button" disabled>Client details</button>
+          <span class="status" id="trackingStatus">Demo data</span>
+          <div class="location-control"><label for="radius">OSM map radius</label><select id="radius" aria-label="OpenStreetMap competitor radius" disabled><option value="50">50 meters</option><option value="250">250 meters</option><option value="500">500 meters</option><option value="1000">1 kilometer</option><option value="2000">2 kilometers</option><option value="3000">3 kilometers</option><option value="5000">5 kilometers</option></select></div>
+        </section>
+        <div class="provider-settings-entry">
+          <span>SerpApi and OpenAI credentials are configured only in the server environment.</span>
+          <button class="outline-button" id="providerSettingsButton" type="button">Insights setup</button>
+        </div>
+        <!-- Business performance summary -->
+        <section class="grid rank-summary" aria-label="Key metrics">
+          <article class="card metric"><div class="metric-head">Organic matches found<span class="metric-icon">⌁</span></div><div class="metric-value" id="firstPageOrganicCount">—</div><div class="metric-foot" id="firstPageOrganicFoot">Generate insights to check positions</div></article>
+          <article class="card metric"><div class="metric-head">Nearby local matches<span class="metric-icon">◎</span></div><div class="metric-value" id="localRankingCount">—</div><div class="metric-foot" id="localRankingFoot">Generate insights to check local positions</div></article>
+          <article class="card metric"><div class="metric-head">Tracked keywords<span class="metric-icon">#</span></div><div class="metric-value" id="trackedKeywordCount">—</div><div class="metric-foot">Configured for this business</div></article>
+          <article class="card metric"><div class="metric-head">OSM map radius<span class="metric-icon">◎</span></div><div class="metric-value" id="summaryRadius">—</div><div class="metric-foot">Local competitor map area</div></article>
+        </section>
+        <section class="card website-analytics-card" aria-labelledby="websiteAnalyticsTitle">
+          <div class="card-heading">
+            <div><h2 id="websiteAnalyticsTitle">First-party website activity</h2><p>Events collected by the LocalSignal website tracker on the client's site.</p></div>
+            <div class="website-analytics-actions">
+              <label for="websiteAnalyticsPeriod">Period</label>
+              <select id="websiteAnalyticsPeriod" aria-label="Website analytics period">
+                <option value="7">7 days</option><option value="30" selected>30 days</option><option value="90">90 days</option>
+              </select>
+              <button class="outline-button" id="refreshWebsiteAnalyticsButton" type="button" disabled>Refresh</button>
+            </div>
+          </div>
+          <p class="website-analytics-status" id="websiteAnalyticsStatus" role="status">Select a client to view website activity.</p>
+          <div class="website-analytics-stats">
+            <div><span>Page views</span><strong id="websitePageViews">—</strong></div>
+            <div><span>Phone-link clicks</span><strong id="websitePhoneClicks">—</strong></div>
+            <div><span>Directions-link clicks</span><strong id="websiteDirectionsClicks">—</strong></div>
+            <div><span>Outbound-link clicks</span><strong id="websiteOutboundClicks">—</strong></div>
+          </div>
+          <div class="website-tracker-setup">
+            <div>
+              <h3>Install website tracking</h3>
+              <p id="websiteTrackerInstructions">Select a client with a website to see its tracking snippet.</p>
+              <p id="websiteTrackerWarning" hidden></p>
+              <pre id="websiteTrackerSnippet" hidden></pre>
+            </div>
+          </div>
+          <div class="website-tracker-setup">
+            <div>
+              <h3>Organic and nearby local keyword positions</h3>
+              <p>Each Generate insights click checks Google organic results near the business coordinates and Google Maps local listings within the selected radius. The local search filters returned listings by distance; Google may not return every nearby listing. Each keyword can use up to two SerpApi searches. OpenAI receives business context, aggregate website event counts, and position/status facts only—not search snippets, listing details, contacts, or visitor identifiers.</p>
+              <div class="website-insights" id="websiteInsights" aria-live="polite"></div>
+            </div>
+            <button class="primary-button" id="generateWebsiteInsightsButton" type="button" disabled>Generate insights</button>
+          </div>
+        </section>
+        <section class="card osm-map-card" aria-labelledby="osmMapTitle">
+          <div class="card-heading">
+            <div>
+              <h2 id="osmMapTitle">OpenStreetMap competitor density</h2>
+              <p>Potential competitors matched by category in the local OpenStreetMap extract.</p>
+            </div>
+            <button class="outline-button" id="refreshOsmMapButton" type="button" disabled>Refresh map</button>
+          </div>
+          <p class="osm-map-status" id="osmMapStatus" role="status">Select a client to view the map.</p>
+          <svg id="osmMap" class="osm-map" viewBox="0 0 900 400" role="img" aria-label="Client location and density of matching OpenStreetMap places" hidden></svg>
+          <div class="osm-map-legend"><span><i class="osm-client-dot"></i>Client</span><span><i class="osm-place-dot"></i>Potential competitor</span><span><i class="osm-heat-dot"></i>Relative density (100 m influence radius)</span><span>Dashed outline: extract bounds</span></div>
+          <p class="osm-map-note">Map features and data &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>. Heat indicates mapped-place density, not traffic, demand, or search ranking. Matching is based on OSM category tags; locations for mapped areas are approximate.</p>
+          <ul id="osmMapPlaces" class="osm-map-places"></ul>
+          <div class="website-tracker-setup">
+            <div>
+              <h3>AI map insights</h3>
+              <p>OpenAI receives the category, search radius, OSM coverage, match and omitted-feature counts, extract timestamp, and first-party website event totals. Individual locations are excluded.</p>
+              <p id="osmInsightsStatus" role="status"></p>
+              <div class="website-insights" id="osmInsights" aria-live="polite"></div>
+            </div>
+            <button class="primary-button" id="generateOsmInsightsButton" type="button" disabled>Generate map insights</button>
+          </div>
+        </section>
+        <!-- Report options -->
+        <section class="bottom-grid">
+          <article class="card report-card">
+            <span class="report-icon">▤</span><h2>Client-ready reports</h2>
+            <p>Export client details and tracked keywords. Organic and nearby local positions are checked on demand and are not included in exports or stored as history.</p>
+            <div class="report-controls"><select aria-label="Report frequency" id="reportFrequency"><option value="weekly">Weekly report</option><option value="monthly" selected>Monthly report</option><option value="off">On demand only</option></select><select aria-label="Report format" id="reportFormat"><option value="pdf">PDF report</option><option value="csv">CSV data</option></select></div>
+            <button class="primary-button" id="generateReport">✦ <span>Generate report</span></button>
+            <div class="report-foot">Client setup export · no stored search results</div>
+          </article>
+        </section>
+      </div>
+    </main>
+  </div>
+  <dialog class="client-dialog" id="clientDialog" aria-labelledby="clientDialogTitle">
+    <form id="clientForm">
+      <header class="dialog-heading">
+        <div><p class="eyebrow">Client setup</p><h2 id="clientDialogTitle">Add a client/business</h2><p>Enter the business details and local tracking preferences.</p></div>
+        <button class="dialog-close" type="button" id="closeClientDialog" aria-label="Close dialog">×</button>
+      </header>
+      <div class="form-grid">
+        <label class="form-field" for="businessName">Business name <span>*</span>
+          <input id="businessName" name="business_name" maxlength="160" autocomplete="organization" required>
+        </label>
+        <label class="form-field" for="businessCategory">Business category <span>*</span>
+          <input id="businessCategory" name="category" maxlength="100" placeholder="e.g. Cafe, dentist, plumber" required>
+          <small>Used to match potential competitors in the local OpenStreetMap extract.</small>
+        </label>
+        <label class="form-field" for="contactName">Client contact name
+          <input id="contactName" name="contact_name" maxlength="120" autocomplete="name">
+        </label>
+        <label class="form-field" for="contactEmail">Client contact email <span>*</span>
+          <input id="contactEmail" name="contact_email" type="email" maxlength="254" autocomplete="email" required>
+        </label>
+        <label class="form-field" for="businessPhone">Business phone
+          <input id="businessPhone" name="phone" type="tel" maxlength="40" autocomplete="tel">
+        </label>
+        <label class="form-field" for="businessWebsite">Website
+          <input id="businessWebsite" name="website" type="url" maxlength="500" placeholder="https://example.com">
+        </label>
+        <label class="form-field full-width" for="streetAddress">Street address <span>*</span>
+          <input id="streetAddress" name="street_address" maxlength="200" autocomplete="street-address" required>
+        </label>
+        <label class="form-field" for="businessCity">City <span>*</span>
+          <input id="businessCity" name="city" maxlength="100" autocomplete="address-level2" required>
+        </label>
+        <label class="form-field" for="businessRegion">State, province, or region <span>*</span>
+          <input id="businessRegion" name="region" maxlength="100" autocomplete="address-level1" required>
+        </label>
+        <label class="form-field" for="postalCode">Postal code
+          <input id="postalCode" name="postal_code" maxlength="30" autocomplete="postal-code">
+        </label>
+        <label class="form-field" for="businessCountry">Country <span>*</span>
+          <input id="businessCountry" name="country" maxlength="100" autocomplete="country-name" required>
+        </label>
+        <label class="form-field" for="businessLatitude">Business latitude <span>*</span>
+          <input id="businessLatitude" name="latitude" type="number" min="-90" max="90" step="any" placeholder="e.g. 45.5231" required>
+          <small>Enter the coordinates at the center of the business location.</small>
+        </label>
+        <label class="form-field" for="businessLongitude">Business longitude <span>*</span>
+          <input id="businessLongitude" name="longitude" type="number" min="-180" max="180" step="any" placeholder="e.g. -122.6765" required>
+        </label>
+        <label class="form-field full-width" for="trackingKeywords">Keywords to check <span>*</span>
+          <textarea id="trackingKeywords" name="keywords" rows="3" placeholder="Add one keyword per line, or separate them with commas." required></textarea>
+        <small>Up to 50 search terms. Organic and nearby local checks run only when you generate insights and may use SerpApi credits.</small>
+        </label>
+        <label class="form-field" for="localRankRadius">Google Maps local ranking radius <span>*</span>
+          <select id="localRankRadius" name="local_rank_radius_m" required>
+            <option value="1000">1 kilometer</option><option value="2000">2 kilometers</option><option value="3000" selected>3 kilometers</option><option value="5000">5 kilometers</option>
+          </select>
+          <small>Local listings are ranked around the business coordinates and filtered to this distance.</small>
+        </label>
+        <label class="form-field" for="clientRadius">OpenStreetMap competitor radius <span>*</span>
+          <select id="clientRadius" name="search_radius_m" required>
+            <option value="50">50 meters</option><option value="250">250 meters</option><option value="500">500 meters</option>
+            <option value="1000">1 kilometer</option><option value="2000">2 kilometers</option><option value="3000" selected>3 kilometers</option><option value="5000">5 kilometers</option>
+          </select>
+          <small>Sets the radius used only for the local OpenStreetMap competitor map.</small>
+        </label>
+        <label class="form-field" for="clientReportFrequency">Progress report schedule <span>*</span>
+          <select id="clientReportFrequency" name="report_frequency" required>
+            <option value="weekly">Weekly</option><option value="monthly" selected>Monthly</option><option value="off">Do not schedule</option>
+          </select>
+          <small>Saves your preference; automatic delivery needs a reporting integration.</small>
+        </label>
+      </div>
+      <p class="form-message" id="clientFormMessage" role="alert"></p>
+      <footer class="dialog-actions">
+        <button class="outline-button" type="button" id="cancelClientDialog">Cancel</button>
+        <button class="primary-button" type="submit" id="saveClientButton">Save client</button>
+      </footer>
+    </form>
+  </dialog>
+  <dialog class="client-dialog details-dialog" id="clientDetailsDialog" aria-labelledby="detailsDialogTitle">
+    <header class="dialog-heading">
+      <div><p class="eyebrow">Business record</p><h2 id="detailsDialogTitle">Client details</h2><p>Review the saved contact, location, and tracking setup.</p></div>
+      <button class="dialog-close" type="button" id="closeClientDetails" aria-label="Close dialog">×</button>
+    </header>
+    <dl class="client-details-grid">
+      <div><dt>Business</dt><dd id="detailsBusinessName"></dd></div>
+      <div><dt>Client ID for website tracker</dt><dd id="detailsClientId"></dd></div>
+      <div><dt>Category</dt><dd id="detailsCategory"></dd></div>
+      <div><dt>Contact</dt><dd id="detailsContact"></dd></div>
+      <div><dt>Email</dt><dd id="detailsEmail"></dd></div>
+      <div><dt>Phone</dt><dd id="detailsPhone"></dd></div>
+      <div><dt>Website</dt><dd id="detailsWebsite"></dd></div>
+      <div class="full-width"><dt>Address</dt><dd id="detailsAddress"></dd></div>
+      <div><dt>Latitude</dt><dd id="detailsLatitude"></dd></div>
+      <div><dt>Longitude</dt><dd id="detailsLongitude"></dd></div>
+      <div class="full-width"><dt>Tracked keywords</dt><dd id="detailsKeywords"></dd></div>
+      <div><dt>OSM map radius</dt><dd id="detailsRadius"></dd></div>
+      <div><dt>Google Maps local ranking radius</dt><dd id="detailsLocalRankRadius"></dd></div>
+      <div><dt>Report preference</dt><dd id="detailsReportFrequency"></dd></div>
+    </dl>
+    <footer class="dialog-actions">
+      <button class="outline-button" type="button" id="closeClientDetailsButton">Close</button>
+      <button class="primary-button" type="button" id="editClientDetailsButton">Edit details</button>
+    </footer>
+  </dialog>
+  <dialog class="client-dialog provider-settings-dialog" id="providerSettingsDialog" aria-labelledby="providerSettingsTitle">
+    <header class="dialog-heading">
+      <div><p class="eyebrow">Workspace settings</p><h2 id="providerSettingsTitle">Insights provider setup</h2><p>API keys stay on the server and are never sent to the browser.</p></div>
+      <button class="dialog-close" type="button" id="closeProviderSettings" aria-label="Close dialog">×</button>
+    </header>
+    <p class="provider-form-status" id="openAISettingsStatus" role="status"></p>
+    <p class="provider-form-status" id="serpApiSettingsStatus" role="status"></p>
+    <div class="provider-settings-note">
+      <p>Set <code>SERPAPI_API_KEY</code> server-side for Google organic and nearby local positions. Each keyword can use up to two searches.</p>
+      <p>Set <code>OPENAI_API_KEY</code> server-side for AI suggestions. OpenAI receives first-party aggregate event counts, team-entered business context, and search position/status facts only.</p>
+    </div>
+  </dialog>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="js/osm-map.js" defer></script>
+  <script src="js/app.js" defer></script>
+</body>
+</html>
